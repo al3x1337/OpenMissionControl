@@ -45,6 +45,7 @@ class InputEventMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var remoteInputEnabledForTap: Bool?
     private var consumedMouseButtons: Set<CGMouseButton> = []
+    private var hasShownPermissionAlert: Bool = false
 
     // MARK: - Move Monitoring
 
@@ -115,6 +116,12 @@ class InputEventMonitor {
             | (1 << CGEventType.rightMouseDragged.rawValue)
             | (1 << CGEventType.otherMouseDragged.rawValue) | (1 << CGEventType.keyDown.rawValue)
 
+        if !CGPreflightListenEventAccess() {
+            logger.warning(
+                "Input Monitoring permission not granted; requesting ListenEvent access.")
+            _ = CGRequestListenEventAccess()
+        }
+
         let remoteInputEnabled = acceptRemoteInput
         let tapLocations: [CGEventTapLocation] =
             remoteInputEnabled
@@ -129,7 +136,9 @@ class InputEventMonitor {
 
         guard let tap = createdTap else {
             logger.error(
-                "Failed to create input event tap. Please grant Accessibility permissions.")
+                "Failed to create input event tap. Please grant Accessibility and Input Monitoring permissions."
+            )
+            presentPermissionAlertIfNeeded()
             return
         }
 
@@ -157,6 +166,31 @@ class InputEventMonitor {
         remoteInputEnabledForTap = nil
         runLoopSource = nil
         logger.info("Input event tap stopped.")
+    }
+
+    private func presentPermissionAlertIfNeeded() {
+        guard !hasShownPermissionAlert else { return }
+        hasShownPermissionAlert = true
+
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Input Monitoring Permission Required"
+            alert.informativeText =
+                "Open Mission Control needs both Accessibility and Input Monitoring permissions to intercept clicks on overlay buttons.\n\nPlease enable Open Mission Control in System Settings → Privacy & Security → Input Monitoring, then restart the app."
+            alert.addButton(withTitle: "Open Input Monitoring Settings")
+            alert.addButton(withTitle: "Dismiss")
+
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn,
+                let url = URL(
+                    string:
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+                )
+            {
+                NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     // MARK: - Private: Move Monitoring
