@@ -387,7 +387,14 @@ final class OpenMissionControlCore: ObservableObject {
         let contentView: NSHostingView<OverlayView>
     }
 
+    private struct PresentedOverlayState: Equatable {
+        let surfaceID: ObjectIdentifier
+        let cgOrigin: CGPoint
+        let frame: NSRect
+    }
+
     private var overlaySurfaces: [OverlaySurface] = []
+    private var presentedOverlayState: PresentedOverlayState?
     private var needsOverlayWindowRebuild = false
     private var previousWindowFrames: [CGWindowID: CGRect]?
     private(set) var overlayRect: CGRect?
@@ -461,14 +468,28 @@ final class OpenMissionControlCore: ObservableObject {
                         ?? overlaySurfaces.first(where: { $0.cgFrame.contains(mouseLocation) })
                         ?? overlaySurfaces.first
 
-                    for surface in overlaySurfaces {
-                        if surface.window === targetSurface?.window, let targetSurface {
-                            targetSurface.contentView.frame = OverlayWindowPositioner.setFrame(
-                                newFrame, for: targetSurface.window, cgOrigin: CGPoint(x: x, y: y))
-                            targetSurface.contentView.isHidden = false
-                            targetSurface.contentView.needsDisplay = true
-                        } else {
-                            surface.contentView.isHidden = true
+                    if let targetSurface {
+                        let cgOrigin = CGPoint(x: x, y: y)
+                        let nextState = PresentedOverlayState(
+                            surfaceID: ObjectIdentifier(targetSurface.window), cgOrigin: cgOrigin,
+                            frame: newFrame)
+
+                        if presentedOverlayState != nextState || targetSurface.contentView.isHidden
+                        {
+                            for surface in overlaySurfaces {
+                                if surface.window === targetSurface.window {
+                                    targetSurface.contentView.frame =
+                                        OverlayWindowPositioner.setFrame(
+                                            newFrame, for: targetSurface.window, cgOrigin: cgOrigin)
+                                    if targetSurface.contentView.isHidden {
+                                        targetSurface.contentView.isHidden = false
+                                    }
+                                    targetSurface.contentView.needsDisplay = true
+                                } else if !surface.contentView.isHidden {
+                                    surface.contentView.isHidden = true
+                                }
+                            }
+                            presentedOverlayState = nextState
                         }
                     }
 
@@ -685,7 +706,10 @@ final class OpenMissionControlCore: ObservableObject {
     }
 
     private func hideOverlayContentViews() {
-        for surface in overlaySurfaces { surface.contentView.isHidden = true }
+        presentedOverlayState = nil
+        for surface in overlaySurfaces where !surface.contentView.isHidden {
+            surface.contentView.isHidden = true
+        }
     }
 
     private func rebuildOverlayWindows() {
@@ -737,6 +761,7 @@ final class OpenMissionControlCore: ObservableObject {
     }
 
     private func destroyOverlayWindow() {
+        presentedOverlayState = nil
         for surface in overlaySurfaces {
             surface.contentView.removeFromSuperview()
             surface.window.close()
